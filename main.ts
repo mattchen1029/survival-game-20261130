@@ -39,11 +39,25 @@ const caps: DossierCaps = {
   game_max_bytes: 50331648,
   game_path_max_bytes: 1000,
 };
+
+/** Count the plain files under a directory, for the success summary below. */
+function countFiles(dir: string): number {
+  let total = 0;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      if (entry.isDirectory()) stack.push(join(current, entry.name));
+      else if (entry.isFile()) total += 1;
+    }
+  }
+  return total;
+}
+
+let dossier: Uint8Array;
 try {
-  writeFileSync(
-    join(out, 'dossier.json'),
-    buildDossier(out, caps),
-  );
+  dossier = buildDossier(out, caps);
+  writeFileSync(join(out, 'dossier.json'), dossier);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it
@@ -51,6 +65,26 @@ try {
   // (above) is where you read this before you submit.
   console.error(refusalReport(out, 'game', caps, err));
   process.exitCode = 1;
+}
+
+// The grader runs this program twice and requires the same output both times, so
+// prove that here before reporting success: build the dossier a second time and
+// refuse to hand in a run that does not reproduce itself. (Skipped when the first
+// build already failed above: there is no dossier to reproduce.)
+if (!process.exitCode) {
+  const again = buildDossier(out, caps);
+  if (!Buffer.from(again).equals(Buffer.from(dossier))) {
+    console.error('main.ts: dossier.json is not deterministic: two builds of the same files differ');
+    process.exitCode = 1;
+  } else {
+    // A short summary for a local run; the grader ignores stdout.
+    const shots = existsSync(join(out, 'screenshots'))
+      ? readdirSync(join(out, 'screenshots')).filter((n) => !n.startsWith('.')).length
+      : 0;
+    console.log(
+      `ember-isle: handed in ${countFiles(join(out, 'game'))} game files and ${shots} screenshots; dossier.json is ${dossier.length.toLocaleString('en-US')} bytes`,
+    );
+  }
 }
 
 // ---- dossier refusals: every reason buildDossier could refuse, listed in full ----
